@@ -101,7 +101,7 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:"Segoe UI","Yu Gothic
 <div id="zoom" class="bar">
 <button id="zOut" title="縮小">−</button><span id="zPct">100%</span><button id="zIn" title="拡大">＋</button>
 <div class="sep"></div>
-<button id="zFit" title="全体を表示">全体</button>
+<button id="zCenter" title="中心のトピックへ戻る">中心</button><button id="zFit" title="全体を表示">全体</button>
 </div>
 
 <input type="file" id="file" accept=".json,application/json" hidden>
@@ -501,6 +501,8 @@ $('#bChild').onclick=addChild;$('#bSib').onclick=addSibling;$('#bDel').onclick=d
 $('#zIn').onclick=()=>zoomAt(innerWidth/2,innerHeight/2,1.2);
 $('#zOut').onclick=()=>zoomAt(innerWidth/2,innerHeight/2,1/1.2);
 $('#zFit').onclick=fit;
+// 拡大率はそのまま、中心のトピック（最初の箱）を画面の真ん中へ戻す
+$("#zCenter").onclick=()=>{const r=vis.find(i=>!i.p)||vis[0];if(!r)return;view.x=innerWidth/2-(r.x+r.w/2)*view.s;view.y=innerHeight/2-(r.y+r.h/2)*view.s;applyView()};
 document.querySelectorAll('.bar').forEach(b=>b.addEventListener('mousedown',ev=>{if(ev.target.tagName==='BUTTON'){ev.preventDefault();if(editing)commit()}}));
 
 // ---------- Dropbox への保存 ----------

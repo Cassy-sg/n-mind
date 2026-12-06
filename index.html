@@ -303,11 +303,11 @@ function parseOutline(text){
   return top;
 }
 
-function startEdit(id,{replace=false,isNew=false}={}){
+function startEdit(id,{replace=false,isNew=false,caretEnd=false}={}){
   const e=els[id];if(!e)return;
   editing={id,orig:isNew?'':find(id).text,isNew};
   e.contentEditable='true';e.textContent=replace?'':find(id).text;layout();e.focus();
-  const sel=getSelection(),r=document.createRange();r.selectNodeContents(e);if(replace)r.collapse(false);
+  const sel=getSelection(),r=document.createRange();r.selectNodeContents(e);if(replace||caretEnd)r.collapse(false);
   sel.removeAllRanges();sel.addRange(r);
   e.oninput=()=>layout();
   e.onpaste=ev=>{ev.preventDefault();document.execCommand('insertText',false,ev.clipboardData.getData('text/plain').replace(/\r\n?/g,'\n'))};
@@ -361,7 +361,7 @@ document.addEventListener('keydown',ev=>{
   if(k==='Delete'||k==='Backspace'){ev.preventDefault();del();return}
   if(k==='F2'||k===' '){ev.preventDefault();startEdit(selId);return}
   if(k.startsWith('Arrow')){ev.preventDefault();nav(k);return}
-  if(k==='Escape'){return}
+  if(k==='Escape'){ev.preventDefault();if(selId)startEdit(selId,{caretEnd:true});return}
   if(!ctrl&&!ev.altKey&&(k.length===1||k==='Process'))startEdit(selId,{replace:true});
 });
 const mapKeys=ev=>!(editing||/^(INPUT|TEXTAREA)$/.test(ev.target.tagName)||!$('#cover').classList.contains('hide')||$('#home').classList.contains('open'));
@@ -517,6 +517,8 @@ function idb(){return new Promise((ok,ng)=>{const r=indexedDB.open('nmind',1);r.
 async function kv(key,val){const db=await idb();return new Promise((ok,ng)=>{const t=db.transaction('kv',val===undefined?'readonly':'readwrite'),st=t.objectStore('kv');const r=val===undefined?st.get(key):st.put(val,key);r.onsuccess=()=>ok(r.result);r.onerror=()=>ng(r.error)})}
 function mapFile(title,id){const t=String(title||'').trim().replace(/[\\\/:*?"<>|\u0000-\u001f]+/g,'_').slice(0,60);return(t||'マップ')+'_'+id+'.json'}
 function needDir(){if(!dir)throw new Error('folder')}
+// 覚えている保存先が同期の止まった Dropbox などで返事をしない時に固まらないよう、時間で切る
+function within(p,ms){return Promise.race([p,new Promise((_,ng)=>setTimeout(()=>ng(new Error('folder')),ms))])}
 async function entries(){
   const out=[];
   for await(const[name,h]of dir.entries()){
@@ -530,11 +532,15 @@ const Local={
   async getState(){
     if(!('showDirectoryPicker' in window))return{dropbox:null,unsupported:true};
     dir=(await kv('dir').catch(()=>null))||null;
-    if(dir&&await dir.queryPermission({mode:'readwrite'})!=='granted')return{dropbox:null,needGrant:true};
+    if(dir){
+      let p;try{p=await within(dir.queryPermission({mode:'readwrite'}),4000)}catch(e){dir=null;return{dropbox:null,stale:true}}
+      if(p!=='granted')return{dropbox:null,needGrant:true};
+      try{await within(dir.getDirectoryHandle('.__nmind_probe__').catch(e=>{if(e&&e.name==='NotFoundError')return;throw e}),4000)}catch(e){dir=null;return{dropbox:null,stale:true}}
+    }
     return{dropbox:dir?'PC':null};
   },
-  async listMaps(){needDir();return(await entries()).map(({id,title,name,modified})=>({id,title,name,modified}))},
-  async loadMap(id){needDir();const e=(await entries()).find(x=>x.id===id);if(!e)throw new Error('notfound');known[id]=e.f.lastModified;return e.f.text()},
+  async listMaps(){needDir();return(await within(entries(),10000)).map(({id,title,name,modified})=>({id,title,name,modified}))},
+  async loadMap(id){needDir();const e=(await within(entries(),10000)).find(x=>x.id===id);if(!e)throw new Error('notfound');known[id]=e.f.lastModified;return e.f.text()},
   async saveMap(id,json){
     needDir();const data=JSON.parse(json),name=mapFile(data.text,id);
     const old=(await entries()).find(x=>x.id===id);
@@ -647,7 +653,7 @@ async function showFolder(){
     box.append(b);return;
   }
   const b=el('button',{className:'btn',textContent:'保存フォルダを選ぶ'});
-  const msg=el('span',{className:'msg',textContent:'Dropbox\\アプリ\\N-Mind\\maps'});
+  const msg=el('span',{className:'msg',style:'white-space:pre-line',textContent:(state&&state.stale?'前の保存先が開けません。選び直してください'+String.fromCharCode(10):'')+'Dropbox\\アプリ\\N-Mind\\maps'});
   b.onclick=async()=>{
     let h;try{h=await showDirectoryPicker({id:'nmind',mode:'readwrite'})}catch(e){return}
     if(h.name==='N-Mind')h=await h.getDirectoryHandle('maps',{create:true});

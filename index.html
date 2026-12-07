@@ -21,7 +21,13 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:"Segoe UI","Yu Gothic
 .ghost{position:absolute;width:max-content;padding:6px 12px;border-radius:8px;border:2px dashed #f2994a;background:rgba(255,246,238,.92);color:#b0602a;font-size:14px;line-height:1.4;white-space:pre;pointer-events:none;z-index:9;box-shadow:0 2px 8px rgba(242,153,74,.25)}
 .node.dragging{opacity:.55;pointer-events:none;z-index:10}
 .node.dragging.hide{opacity:.18}
+.node span[contenteditable=true]{display:block;white-space:pre-wrap;word-break:break-all;max-width:40em;min-width:1em;cursor:text;user-select:text;-webkit-user-select:text;outline:2px solid #2f80ed;outline-offset:2px}
 .node[contenteditable=true]{white-space:pre-wrap;word-break:break-all;max-width:calc(40em + 60px);cursor:text;user-select:text;-webkit-user-select:text;outline:3px solid #2f80ed;outline-offset:3px}
+.node img{display:block;border-radius:4px;pointer-events:none;-webkit-user-drag:none}
+.node img+span{display:block;margin-top:6px}
+.imgx{position:absolute;width:20px;height:20px;border-radius:50%;background:rgba(0,0,0,.6);color:#fff;font-size:13px;line-height:20px;text-align:center;cursor:pointer;z-index:5}
+.imgx:hover{background:#e74c3c}
+#stage.dropimg{outline:4px dashed #2f80ed;outline-offset:-8px}
 .tog{position:absolute;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:#fff;border:2px solid var(--c);font-size:11px;line-height:14px;text-align:center;color:#444;font-weight:700;cursor:pointer}
 .bar{position:fixed;display:flex;gap:4px;align-items:center;background:#fff;border-radius:10px;box-shadow:0 2px 10px rgba(0,0,0,.12);padding:6px;z-index:20}
 .bar button{border:0;background:transparent;padding:6px 10px;border-radius:6px;font:inherit;font-size:13px;color:#333;cursor:pointer}
@@ -144,7 +150,9 @@ function render(){
   for(const i of vis){
     const e=document.createElement('div');
     i.f=i.d<2||!!i.n.color;e.className='node'+(i.d===0?' root':i.d===1?' l1':'')+(i.f?' filled':'')+(i.n.id===selId?' sel':'');
-    e.textContent=wrap40(i.n.text);e.dataset.id=i.n.id;
+    if(i.n.img){const im=el('img',{src:i.n.img.src,width:i.n.img.w,height:i.n.img.h,draggable:false});e.appendChild(im)}
+    if(i.n.text||!i.n.img)e.appendChild(el('span',{textContent:wrap40(i.n.text)}));
+    e.dataset.id=i.n.id;
     e.style.setProperty('--c',i.c);e.style.setProperty('--fg',fg(i.c));
     world.appendChild(e);els[i.n.id]=e;
   }
@@ -163,11 +171,15 @@ function layout(){
   };
   const r=info[map.id];r.x=-r.w/2;r.y=-r.h/2;
   const ks=kids(r);place(ks.filter(c=>c.dir>0),1,r);place(ks.filter(c=>c.dir<0),-1,r);
-  world.querySelectorAll('.tog').forEach(e=>e.remove());
+  world.querySelectorAll('.tog,.imgx').forEach(e=>e.remove());
   let paths='';
   for(const i of vis){
     const e=els[i.n.id];e.style.left=i.x+'px';e.style.top=i.y+'px';
     paths+=linkPath(i);
+    // 選んだトピックの画像の右上に「×」（画像だけ外す）
+    if(i.n.img&&i.n.id===selId&&!editing){const im=e.querySelector('img');if(im){
+      const x=el('div',{className:'imgx',textContent:'×',title:'画像を外す'});x.dataset.imgx=i.n.id;
+      x.style.left=(i.x+im.offsetLeft+im.offsetWidth-14)+'px';x.style.top=(i.y+im.offsetTop-6)+'px';world.appendChild(x)}}
     if(i.d>0&&i.n.children.length&&(i.n.collapsed||i.n.id===selId)){
       const t=document.createElement('div');t.className='tog';t.dataset.tog=i.n.id;
       t.textContent=i.n.collapsed?countAll(i.n):'−';t.style.setProperty('--c',i.c);
@@ -266,6 +278,28 @@ function paste(text){
   if(clip&&(!text||text.replace(/\r/g,'').trim()===clipText.trim()))return attach([cloneNew(JSON.parse(clip))]);
   if(text&&text.trim())attach(parseOutline(text));
 }
+// ---------- 画像 ----------
+// 貼り付け・ドロップした画像は選んでいるトピックに付ける（あれば差し替え）。
+// マップの JSON に埋め込むので、長い辺を 1200px までに縮め、重ければ JPEG にする
+const IMG_MAX=1200,IMG_SHOW_W=260,IMG_SHOW_H=200;
+function imageIn(dt){
+  if(!dt)return null;
+  for(const f of dt.files||[])if(/^image\//.test(f.type))return f;
+  for(const it of dt.items||[])if(it.kind==='file'&&/^image\//.test(it.type)){const f=it.getAsFile();if(f)return f}
+  return null;
+}
+function loadImg(src){return new Promise((ok,ng)=>{const im=new Image();im.onload=()=>ok(im);im.onerror=ng;im.src=src})}
+async function addImage(id,file){
+  if(!find(id))return;setStatus('画像を読み込み中…');
+  let im,url=URL.createObjectURL(file);
+  try{im=await loadImg(url)}catch(e){setStatus('画像を読めませんでした',true);return}finally{URL.revokeObjectURL(url)}
+  const k=Math.min(1,IMG_MAX/Math.max(im.naturalWidth,im.naturalHeight)),W=Math.max(1,Math.round(im.naturalWidth*k)),H=Math.max(1,Math.round(im.naturalHeight*k));
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;const ctx=cv.getContext('2d');ctx.drawImage(im,0,0,W,H);
+  let src=cv.toDataURL('image/png');
+  if(src.length>400000){ctx.globalCompositeOperation='destination-over';ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);src=cv.toDataURL('image/jpeg',.85)}
+  const s=Math.min(1,IMG_SHOW_W/W,IMG_SHOW_H/H);
+  const n=find(id);if(!n)return;snapshot();n.img={src,w:Math.round(W*s),h:Math.round(H*s)};selId=id;render();ensureVisible(id);
+}
 // 貼り付けた文字をトピックに分ける。箇条書き（1. ① (1) ・ - など）は1項目1ブランチ、字下げや記号の違いで下の階層へ
 const BULLETS=[
   [/^([0-9]{1,3}|[０-９]{1,3})[.．](?![0-9０-９])\s*/,'num.'],[/^([0-9]{1,3}|[０-９]{1,3})[)）、]\s*/,'num)'],
@@ -304,13 +338,16 @@ function parseOutline(text){
 }
 
 function startEdit(id,{replace=false,isNew=false,caretEnd=false}={}){
-  const e=els[id];if(!e)return;
-  editing={id,orig:isNew?'':find(id).text,isNew};
+  let e=els[id];if(!e)return;
+  // 画像つきのトピックは画像を残したまま、下の文字だけを書き換える
+  if(find(id).img){let sp=e.querySelector('span');if(!sp){sp=el('span');e.appendChild(sp)}e=sp}
+  editing={id,orig:isNew?'':find(id).text,isNew,el:e};
+  world.querySelectorAll('.imgx').forEach(x=>x.remove());
   e.contentEditable='true';e.textContent=replace?'':find(id).text;layout();e.focus();
   const sel=getSelection(),r=document.createRange();r.selectNodeContents(e);if(replace||caretEnd)r.collapse(false);
   sel.removeAllRanges();sel.addRange(r);
   e.oninput=()=>layout();
-  e.onpaste=ev=>{ev.preventDefault();document.execCommand('insertText',false,ev.clipboardData.getData('text/plain').replace(/\r\n?/g,'\n'))};
+  e.onpaste=ev=>{ev.preventDefault();const f=imageIn(ev.clipboardData);if(f){commit();addImage(id,f);return}document.execCommand('insertText',false,ev.clipboardData.getData('text/plain').replace(/\r\n?/g,'\n'))};
   e.onblur=()=>commit();
   e.onkeydown=ev=>{
     ev.stopPropagation();if(ev.isComposing||ev.keyCode===229)return;
@@ -320,10 +357,11 @@ function startEdit(id,{replace=false,isNew=false,caretEnd=false}={}){
   };
 }
 function commit(cancel=false){
-  if(!editing)return;const{id,orig,isNew}=editing;editing=null;
-  const e=els[id];e.contentEditable='false';e.onblur=null;
+  if(!editing)return;const{id,orig,isNew,el:e}=editing;editing=null;
+  e.contentEditable='false';e.onblur=null;
   const t=cancel?orig:e.innerText.replace(/ /g,' ').trim();const n=find(id);
-  if(!t){if(isNew){undoStack.pop();const p=parentOf(id);p.children.splice(p.children.indexOf(n),1);selId=p.id}}
+  if(!t&&!isNew&&n.img){if(orig){snapshot();n.text=''}}
+  else if(!t){if(isNew){undoStack.pop();const p=parentOf(id);p.children.splice(p.children.indexOf(n),1);selId=p.id}}
   else if(t!==orig){if(!isNew)snapshot();n.text=t}
   getSelection().removeAllRanges();render();
 }
@@ -370,7 +408,17 @@ const mapKeys=ev=>!(editing||/^(INPUT|TEXTAREA)$/.test(ev.target.tagName)||!$('#
   ev.preventDefault();ev.clipboardData.setData('text/plain',t);
 }));
 document.addEventListener('paste',ev=>{
-  if(!mapKeys(ev))return;ev.preventDefault();paste(ev.clipboardData.getData('text/plain'));
+  if(!mapKeys(ev))return;ev.preventDefault();
+  const f=imageIn(ev.clipboardData);if(f){addImage(selId,f);return}
+  paste(ev.clipboardData.getData('text/plain'));
+});
+// 画像ファイルをトピックの上へドロップ（トピック以外なら選んでいるトピック）
+addEventListener('dragover',ev=>ev.preventDefault());addEventListener('drop',ev=>ev.preventDefault());
+stage.addEventListener('dragover',ev=>{if([...ev.dataTransfer.types].includes('Files')){ev.preventDefault();stage.classList.add('dropimg')}});
+stage.addEventListener('dragleave',ev=>{if(ev.target===stage)stage.classList.remove('dropimg')});
+stage.addEventListener('drop',ev=>{
+  stage.classList.remove('dropimg');const f=imageIn(ev.dataTransfer);if(!f)return;ev.preventDefault();
+  if(editing)commit();const ne=ev.target.closest('.node');addImage(ne?ne.dataset.id:selId,f);
 });
 
 function toWorld(x,y){return{x:(x-view.x)/view.s,y:(y-view.y)/view.s}}
@@ -423,8 +471,9 @@ function dropTarget(ev){
 stage.addEventListener('pointerdown',ev=>{
   if(ev.button!==0&&ev.button!==1)return;
   const tg=ev.target.closest('.tog');if(tg){toggle(tg.dataset.tog);return}
+  const ix=ev.target.closest('.imgx');if(ix){const n=find(ix.dataset.imgx);if(n&&n.img){snapshot();delete n.img;render()}return}
   const ne=ev.target.closest('.node');
-  if(ne&&ne.isContentEditable)return;
+  if(ev.target.isContentEditable)return;
   if(editing)commit();
   if(ne&&ev.button===0){const id=ne.dataset.id;select(id);drag={type:'node',id,sx:ev.clientX,sy:ev.clientY,moved:false}}
   else{drag={type:'pan',sx:ev.clientX,sy:ev.clientY,vx:view.x,vy:view.y};stage.classList.add('panning')}
@@ -457,7 +506,7 @@ addEventListener('pointerup',ev=>{
   }
   render();
 });
-stage.addEventListener('dblclick',ev=>{const ne=ev.target.closest('.node');if(ne&&!ne.isContentEditable)startEdit(ne.dataset.id)});
+stage.addEventListener('dblclick',ev=>{const ne=ev.target.closest('.node');if(ne&&!ev.target.isContentEditable)startEdit(ne.dataset.id)});
 stage.addEventListener('wheel',ev=>{ev.preventDefault();
   // タッチパッドのピンチは Ctrl 付きの小さな値が細かく来るので、マウスのホイールより大きく効かせる
   if(ev.ctrlKey||ev.metaKey){const d=ev.deltaMode?ev.deltaY*16:ev.deltaY;zoomAt(ev.clientX,ev.clientY,Math.exp(-Math.max(-.2,Math.min(.2,d*(Math.abs(d)<50?.01:.0015)))));return}
@@ -490,7 +539,9 @@ function exportPng(){
     ctx.font=`${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;ctx.fillStyle=i.f?fg(i.c):'#222';ctx.textBaseline='middle';
     const maxW=i.w-2*(pl+bw)+1,lines=[];
     for(const para of els[i.n.id].textContent.split('\n')){let cur='';for(const ch of para){if(cur&&ctx.measureText(cur+ch).width>maxW){lines.push(cur);cur=ch}else cur+=ch}lines.push(cur)}
-    lines.forEach((l,k)=>ctx.fillText(l,i.x+bw+pl,i.y+bw+pt+lh*k+lh/2));
+    const im=els[i.n.id].querySelector('img');let oy=0;
+    if(im){ctx.drawImage(im,i.x+bw+pl,i.y+bw+pt,im.width,im.height);oy=im.height+6;if(!i.n.text)lines.length=0}
+    lines.forEach((l,k)=>ctx.fillText(l,i.x+bw+pl,i.y+bw+pt+oy+lh*k+lh/2));
   }
   download(fileName('.png'),cv.toDataURL('image/png'));
 }

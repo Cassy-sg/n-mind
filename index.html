@@ -27,6 +27,7 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:"Segoe UI","Yu Gothic
 .node img+span{display:block;margin-top:6px}
 .imgx{position:absolute;width:20px;height:20px;border-radius:50%;background:rgba(0,0,0,.6);color:#fff;font-size:13px;line-height:20px;text-align:center;cursor:pointer;z-index:5}
 .imgx:hover{background:#e74c3c}
+.imgsz{position:absolute;width:12px;height:12px;background:#fff;border:2px solid #2f80ed;border-radius:3px;cursor:nwse-resize;z-index:5;touch-action:none}
 #stage.dropimg{outline:4px dashed #2f80ed;outline-offset:-8px}
 .tog{position:absolute;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:#fff;border:2px solid var(--c);font-size:11px;line-height:14px;text-align:center;color:#444;font-weight:700;cursor:pointer}
 .bar{position:fixed;display:flex;gap:4px;align-items:center;background:#fff;border-radius:10px;box-shadow:0 2px 10px rgba(0,0,0,.12);padding:6px;z-index:20}
@@ -171,7 +172,7 @@ function layout(){
   };
   const r=info[map.id];r.x=-r.w/2;r.y=-r.h/2;
   const ks=kids(r);place(ks.filter(c=>c.dir>0),1,r);place(ks.filter(c=>c.dir<0),-1,r);
-  world.querySelectorAll('.tog,.imgx').forEach(e=>e.remove());
+  world.querySelectorAll('.tog,.imgx,.imgsz').forEach(e=>e.remove());
   let paths='';
   for(const i of vis){
     const e=els[i.n.id];e.style.left=i.x+'px';e.style.top=i.y+'px';
@@ -179,7 +180,10 @@ function layout(){
     // 選んだトピックの画像の右上に「×」（画像だけ外す）
     if(i.n.img&&i.n.id===selId&&!editing){const im=e.querySelector('img');if(im){
       const x=el('div',{className:'imgx',textContent:'×',title:'画像を外す'});x.dataset.imgx=i.n.id;
-      x.style.left=(i.x+im.offsetLeft+im.offsetWidth-14)+'px';x.style.top=(i.y+im.offsetTop-6)+'px';world.appendChild(x)}}
+      x.style.left=(i.x+im.offsetLeft+im.offsetWidth-14)+'px';x.style.top=(i.y+im.offsetTop-6)+'px';world.appendChild(x);
+      // 画像の右下の四角をドラッグで大きさを変える
+      const z=el('div',{className:'imgsz',title:'ドラッグで大きさを変える'});z.dataset.imgsz=i.n.id;
+      z.style.left=(i.x+im.offsetLeft+im.offsetWidth-8)+'px';z.style.top=(i.y+im.offsetTop+im.offsetHeight-8)+'px';world.appendChild(z)}}
     if(i.d>0&&i.n.children.length&&(i.n.collapsed||i.n.id===selId)){
       const t=document.createElement('div');t.className='tog';t.dataset.tog=i.n.id;
       t.textContent=i.n.collapsed?countAll(i.n):'−';t.style.setProperty('--c',i.c);
@@ -342,7 +346,7 @@ function startEdit(id,{replace=false,isNew=false,caretEnd=false}={}){
   // 画像つきのトピックは画像を残したまま、下の文字だけを書き換える
   if(find(id).img){let sp=e.querySelector('span');if(!sp){sp=el('span');e.appendChild(sp)}e=sp}
   editing={id,orig:isNew?'':find(id).text,isNew,el:e};
-  world.querySelectorAll('.imgx').forEach(x=>x.remove());
+  world.querySelectorAll('.imgx,.imgsz').forEach(x=>x.remove());
   e.contentEditable='true';e.textContent=replace?'':find(id).text;layout();e.focus();
   const sel=getSelection(),r=document.createRange();r.selectNodeContents(e);if(replace||caretEnd)r.collapse(false);
   sel.removeAllRanges();sel.addRange(r);
@@ -472,6 +476,7 @@ stage.addEventListener('pointerdown',ev=>{
   if(ev.button!==0&&ev.button!==1)return;
   const tg=ev.target.closest('.tog');if(tg){toggle(tg.dataset.tog);return}
   const ix=ev.target.closest('.imgx');if(ix){const n=find(ix.dataset.imgx);if(n&&n.img){snapshot();delete n.img;render()}return}
+  const sz=ev.target.closest('.imgsz');if(sz){const n=find(sz.dataset.imgsz);if(n&&n.img){ev.preventDefault();drag={type:'imgsz',id:n.id,sx:ev.clientX,sy:ev.clientY,w:n.img.w,h:n.img.h,moved:false}}return}
   const ne=ev.target.closest('.node');
   if(ev.target.isContentEditable)return;
   if(editing)commit();
@@ -481,6 +486,12 @@ stage.addEventListener('pointerdown',ev=>{
 addEventListener('pointermove',ev=>{
   if(!drag)return;const dx=ev.clientX-drag.sx,dy=ev.clientY-drag.sy;
   if(drag.type==='pan'){view.x=drag.vx+dx;view.y=drag.vy+dy;applyView();return}
+  if(drag.type==='imgsz'){const n=find(drag.id);if(!n||!n.img)return;
+    if(!drag.moved){if(Math.hypot(dx,dy)<2)return;snapshot();drag.moved=true}
+    const d=Math.max(dx/drag.w,dy/drag.h)/view.s*drag.w;   // 縦横の比は保ったまま
+    const w=Math.round(Math.max(40,Math.min(1200,drag.w+d)));n.img.w=w;n.img.h=Math.max(10,Math.round(w*drag.h/drag.w));
+    const im=els[drag.id]&&els[drag.id].querySelector('img');if(im){im.width=n.img.w;im.height=n.img.h}
+    layout();return}
   if(drag.id===map.id)return;
   if(!drag.moved&&Math.hypot(dx,dy)<5)return;
   drag.moved=true;const e=els[drag.id];e.classList.add('dragging');e.style.transform=`translate(${dx/view.s}px,${dy/view.s}px)`;
@@ -488,6 +499,7 @@ addEventListener('pointermove',ev=>{
 });
 addEventListener('pointerup',ev=>{
   if(!drag)return;const g=drag;drag=null;stage.classList.remove('panning');clearDrop();
+  if(g.type==='imgsz'){if(g.moved)render();return}
   if(g.type!=='node'||!g.moved)return;
   drag=g;const d=dropTarget(ev);drag=null;
   const n=find(g.id),from=parentOf(g.id),wasL1=from===map;

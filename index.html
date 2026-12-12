@@ -142,6 +142,19 @@ const stage=$('#stage'),world=$('#world'),svg=$('#links');
 let view={x:innerWidth/2,y:innerHeight/2,s:1};
 let map=newMap();
 let selId=map.id;
+// Ctrl+クリックで選んだトピック（2件以上の時だけ使う。selId はその中の主役）
+let multi=new Set();
+function isSel(id){return id===selId||(multi.size>1&&multi.has(id))}
+function selAll(){const a=[...multi].filter(id=>info[id]);return a.length>1?a.map(id=>info[id]):(info[selId]?[info[selId]]:[])}
+// 親も選ばれているトピックは親に含めて数える（画面の並び順）
+function selTop(noRoot){const a=selAll().filter(i=>!noRoot||i.d>0),s=new Set(a.map(i=>i.n.id)),up=p=>!!p&&(s.has(p.id)||up(info[p.id].p));return vis.filter(i=>s.has(i.n.id)&&!up(i.p))}
+function paintSel(){for(const k in els)els[k].classList.toggle('sel',isSel(k))}
+function togglePick(id){
+  if(!info[id])return;if(multi.size<2)multi=new Set(info[selId]?[selId]:[]);
+  if(multi.has(id)){if(multi.size>1){multi.delete(id);if(selId===id)selId=[...multi].pop()}}else{multi.add(id);selId=id}
+  if(multi.size<2)multi.clear();
+  paintSel();layout();updatePalette();
+}
 let undoStack=[],redoStack=[];
 let els={},info={},vis=[];
 let editing=null,clip=null,drag=null;
@@ -155,14 +168,14 @@ function walk(n,fn,p=null,d=0){fn(n,p,d);n.children.forEach(c=>walk(c,fn,n,d+1))
 function find(id){let r=null;walk(map,n=>{if(n.id===id)r=n});return r}
 function parentOf(id){let r=null;walk(map,(n,p)=>{if(n.id===id)r=p});return r}
 function contains(a,b){let r=false;walk(a,n=>{if(n===b)r=true});return r}
-function fixSel(){if(!find(selId))selId=map.id;let n=find(selId),p;while((p=parentOf(n.id))){if(p.collapsed&&p!==map)selId=p.id;n=p}}
+function fixSel(){for(const id of [...multi])if(!find(id))multi.delete(id);if(!find(selId))selId=map.id;let n=find(selId),p;while((p=parentOf(n.id))){if(p.collapsed&&p!==map)selId=p.id;n=p}}
 function fg(hex){const n=parseInt(hex.slice(1),16),r=n>>16&255,g=n>>8&255,b=n&255;return(.299*r+.587*g+.114*b)>170?'#222':'#fff'}
 const L1C='#c9ecfb';function nextColor(){return L1C}
 function kids(i){return i.n.collapsed&&i.d>0?[]:i.n.children.map(c=>info[c.id])}
 
 function render(){
   world.querySelectorAll('.node').forEach(e=>e.remove());
-  els={};info={};vis=[];
+  els={};info={};vis=[];if(multi.size&&!multi.has(selId))multi.clear();
   (function rec(n,p,d,dir,pc){
     const c=n.color||pc;const i={n,p,d,dir,c};info[n.id]=i;vis.push(i);
     if(n.collapsed&&d>0)return;
@@ -170,7 +183,7 @@ function render(){
   })(map,null,0,1,map.color||'#34495e');
   for(const i of vis){
     const e=document.createElement('div');
-    i.f=i.d<2||!!i.n.color;e.className='node'+(i.d===0?' root':i.d===1?' l1':'')+(i.f?' filled':'')+(i.n.id===selId?' sel':'');
+    i.f=i.d<2||!!i.n.color;e.className='node'+(i.d===0?' root':i.d===1?' l1':'')+(i.f?' filled':'')+(isSel(i.n.id)?' sel':'');
     if(i.n.img){const im=el('img',{src:i.n.img.src,width:i.n.img.w,height:i.n.img.h,draggable:false});e.appendChild(im)}
     if(i.n.text||!i.n.img)e.appendChild(el('span',{textContent:wrap40(i.n.text)}));
     e.dataset.id=i.n.id;
@@ -256,8 +269,8 @@ function ensureVisible(id){const e=els[id];if(!e)return;const r=e.getBoundingCli
   if(dx||dy){view.x+=dx;view.y+=dy;applyView()}}
 
 function select(id){
-  if(!info[id])return;selId=id;
-  for(const k in els)els[k].classList.toggle('sel',k===id);
+  if(!info[id])return;selId=id;multi.clear();
+  paintSel();
   layout();updatePalette();ensureVisible(id);
 }
 
@@ -274,9 +287,10 @@ function addSibling(){
   p.children.splice(p.children.indexOf(i.n)+1,0,n);selId=n.id;render();ensureVisible(n.id);startEdit(n.id,{isNew:true});
 }
 function del(){
-  const i=info[selId];if(!i||i.d===0)return;snapshot();
-  const sib=i.p.children,k=sib.indexOf(i.n);sib.splice(k,1);
-  selId=(sib[k]||sib[k-1]||i.p).id;render();
+  const list=selTop(true);if(!list.length)return;snapshot();
+  const f=list[0],sib=f.p.children,k=sib.indexOf(f.n);
+  for(const i of list)i.p.children.splice(i.p.children.indexOf(i.n),1);
+  multi.clear();selId=(sib[k]||sib[k-1]||f.p).id;render();
 }
 function toggle(id){const n=find(id);if(!n||!n.children.length||n===map)return;snapshot();n.collapsed=!n.collapsed;fixSel();render()}
 function moveSibling(dir){
@@ -284,12 +298,12 @@ function moveSibling(dir){
   let j=k+dir;if(i.d===1){while(sib[j]&&(sib[j].side==='L')!==(i.n.side==='L'))j+=dir}
   if(!sib[j])return;snapshot();sib.splice(k,1);sib.splice(j,0,i.n);render();
 }
-function setColor(c){const i=info[selId];if(!i)return;snapshot();i.n.color=c;render()}
+function setColor(c){const list=selAll();if(!list.length)return;snapshot();list.forEach(i=>i.n.color=c);render()}
 function cloneNew(n){return{...n,id:uid(),children:n.children.map(cloneNew)}}
 // コピーしたトピックは下の階層ごと箇条書きの文字にしてクリップボードへも入れる（他のアプリに貼れる）
 let clipText=null;
 function outline(n,d=0){return '  '.repeat(d)+(d?'- ':'')+n.text.replace(/\n/g,' ')+n.children.map(c=>'\n'+outline(c,d+1)).join('')}
-function copy(cut){const i=info[selId];if(!i)return null;clip=JSON.stringify(i.n);clipText=outline(i.n);if(cut&&i.d>0)del();return clipText}
+function copy(cut){const list=selTop();if(!list.length)return null;clip=JSON.stringify(list.map(i=>i.n));clipText=list.map(i=>outline(i.n)).join('\n');if(cut)del();return clipText}
 function attach(nodes){
   const i=info[selId];if(!i||!nodes.length)return;snapshot();
   for(const n of nodes){
@@ -299,7 +313,7 @@ function attach(nodes){
   i.n.collapsed=false;selId=nodes[0].id;render();ensureVisible(nodes[0].id);
 }
 function paste(text){
-  if(clip&&(!text||text.replace(/\r/g,'').trim()===clipText.trim()))return attach([cloneNew(JSON.parse(clip))]);
+  if(clip&&(!text||text.replace(/\r/g,'').trim()===clipText.trim()))return attach(JSON.parse(clip).map(cloneNew));
   if(text&&text.trim())attach(parseOutline(text));
 }
 // ---------- 画像 ----------
@@ -500,7 +514,12 @@ stage.addEventListener('pointerdown',ev=>{
   const ne=ev.target.closest('.node');
   if(ev.target.isContentEditable)return;
   if(editing)commit();
-  if(ne&&ev.button===0){const id=ne.dataset.id;select(id);drag={type:'node',id,sx:ev.clientX,sy:ev.clientY,moved:false}}
+  if(ne&&ev.button===0){const id=ne.dataset.id;
+    if(ev.ctrlKey||ev.metaKey){togglePick(id);return}
+    // 複数選んだ中の1つをつかんだ時は、まとめて動かせるように選択を残す
+    const grp=multi.size>1&&multi.has(id);
+    if(grp){selId=id;paintSel();layout();updatePalette()}else select(id);
+    drag={type:'node',id,sx:ev.clientX,sy:ev.clientY,moved:false,grp}}
   else{drag={type:'pan',sx:ev.clientX,sy:ev.clientY,vx:view.x,vy:view.y};stage.classList.add('panning')}
 });
 addEventListener('pointermove',ev=>{
@@ -514,26 +533,33 @@ addEventListener('pointermove',ev=>{
     layout();return}
   if(drag.id===map.id)return;
   if(!drag.moved&&Math.hypot(dx,dy)<5)return;
+  if(!drag.moved&&drag.grp)selTop(true).forEach(i=>els[i.n.id].classList.add('dragging'));
   drag.moved=true;const e=els[drag.id];e.classList.add('dragging');e.style.transform=`translate(${dx/view.s}px,${dy/view.s}px)`;
   clearDrop();const d=dropTarget(ev);if(d&&d.mode==='child')d.el.classList.add('drop');showGhost(d,ev);
 });
 addEventListener('pointerup',ev=>{
   if(!drag)return;const g=drag;drag=null;stage.classList.remove('panning');clearDrop();
   if(g.type==='imgsz'){if(g.moved)render();return}
+  if(g.type==='node'&&!g.moved&&g.grp){select(g.id);return}
   if(g.type!=='node'||!g.moved)return;
   drag=g;const d=dropTarget(ev);drag=null;
-  const n=find(g.id),from=parentOf(g.id),wasL1=from===map;
-  if(d){
-    snapshot();from.children.splice(from.children.indexOf(n),1);
+  const n=find(g.id),wasL1=parentOf(g.id)===map;
+  // 複数選んでいる時は、選んだトピックをまとめて同じ場所へ移す
+  const moving=g.grp?selTop(true).map(i=>i.n):[n];
+  if(d&&moving.some(m=>contains(m,d.t))){render();return}
+  if(d&&moving.length){
+    snapshot();const was=moving.map(m=>parentOf(m.id)===map);
+    for(const m of moving){const from=parentOf(m.id);from.children.splice(from.children.indexOf(m),1)}
     if(d.mode==='child'){
-      if(d.t===map){n.side=toWorld(ev.clientX,ev.clientY).x<0?'L':'R';if(!n.color)n.color=nextColor()}
-      d.t.collapsed=false;d.t.children.push(n);
+      const side=toWorld(ev.clientX,ev.clientY).x<0?'L':'R';
+      for(const m of moving){if(d.t===map){m.side=side;if(!m.color)m.color=nextColor()}d.t.children.push(m)}
+      d.t.collapsed=false;
     }else{
-      const p=parentOf(d.t.id);if(p===map){n.side=d.t.side;if(!n.color)n.color=nextColor()}
-      p.children.splice(p.children.indexOf(d.t)+(d.mode==='after'?1:0),0,n);
+      const p=parentOf(d.t.id);let at=p.children.indexOf(d.t)+(d.mode==='after'?1:0);
+      for(const m of moving){if(p===map){m.side=d.t.side;if(!m.color)m.color=nextColor()}p.children.splice(at++,0,m)}
     }
-    if(wasL1&&d.mode==='child'&&d.t!==map)delete n.side;
-  }else if(wasL1){
+    moving.forEach((m,j)=>{if(was[j]&&d.mode==='child'&&d.t!==map)delete m.side});
+  }else if(wasL1&&!g.grp){
     const side=toWorld(ev.clientX,ev.clientY).x<0?'L':'R';if(side!==(n.side||'R')){snapshot();n.side=side}
   }
   render();

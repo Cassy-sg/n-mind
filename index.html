@@ -77,6 +77,24 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:"Segoe UI","Yu Gothic
 #cover .btn.sub{background:#34495e}
 #cover input{font:inherit;font-size:15px;padding:12px;border:1px solid #cfd5dc;border-radius:8px}
 #cover .msg{font-size:15px;color:#555}
+/* Android アプリ（Galaxy Fold を開いた画面・指で操作）だけ。html に and が付く */
+.andOnly{display:none}
+html.and .andOnly{display:inline-block}
+html.and .brand{display:none}
+html.and .bar{padding:6px;border-radius:12px}
+html.and .bar button{font-size:15px;padding:10px 12px;min-height:44px;min-width:40px}
+html.and #status{min-width:56px;padding:0 6px}
+html.and #palette{top:80px;grid-template-columns:repeat(2,32px);gap:8px;padding:10px}
+html.and .bar button.sw{width:32px;height:32px;min-width:0;min-height:0;padding:0;border-radius:50%}
+html.and #custom input{width:54px;height:54px}
+html.and #zoom span{min-width:52px;font-size:15px}
+html.and #home .wrap{padding:24px 20px 60px}
+html.and #home .hb{padding:12px 18px;font-size:15px}
+html.and #home td{padding:16px}
+html.and #home td.a button{font-size:14px;padding:10px 12px}
+html.and .imgx{width:28px;height:28px;line-height:28px;font-size:16px}
+html.and .imgsz{width:20px;height:20px}
+html.and .tog{min-width:24px;height:24px;line-height:20px;border-radius:12px;font-size:12px}
 </style>
 </head>
 <body>
@@ -87,6 +105,7 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:"Segoe UI","Yu Gothic
 <button id="bHome" title="マップ一覧へ">一覧</button>
 <button id="bPng" title="画像で書き出し (.png)">画像</button>
 <button id="bJson" title="JSON で書き出し">JSON</button>
+<button id="bPhoto" class="andOnly" title="選んでいるトピックに写真を付ける">写真</button>
 <div class="sep"></div>
 <button id="bUndo" title="元に戻す (Ctrl+Z)">↶</button>
 <button id="bRedo" title="やり直し (Ctrl+Y)">↷</button>
@@ -112,6 +131,7 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:"Segoe UI","Yu Gothic
 </div>
 
 <input type="file" id="file" accept=".json,application/json" hidden>
+<input type="file" id="photo" accept="image/*" hidden>
 
 <script>
 const PALETTE=['#e74c3c','#f2994a','#f2c94c','#27ae60','#16a085','#2f80ed','#56ccf2','#9b51e0','#e84393','#8d6e63','#34495e','#bdbdbd'];
@@ -137,7 +157,7 @@ function parentOf(id){let r=null;walk(map,(n,p)=>{if(n.id===id)r=p});return r}
 function contains(a,b){let r=false;walk(a,n=>{if(n===b)r=true});return r}
 function fixSel(){if(!find(selId))selId=map.id;let n=find(selId),p;while((p=parentOf(n.id))){if(p.collapsed&&p!==map)selId=p.id;n=p}}
 function fg(hex){const n=parseInt(hex.slice(1),16),r=n>>16&255,g=n>>8&255,b=n&255;return(.299*r+.587*g+.114*b)>170?'#222':'#fff'}
-function nextColor(){const used=map.children.map(c=>c.color);let best=PALETTE[0],cnt=1e9;for(const c of PALETTE.slice(0,10)){const k=used.filter(u=>u===c).length;if(k<cnt){cnt=k;best=c}}return best}
+const L1C='#c9ecfb';function nextColor(){return L1C}
 function kids(i){return i.n.collapsed&&i.d>0?[]:i.n.children.map(c=>info[c.id])}
 
 function render(){
@@ -535,7 +555,10 @@ function updatePalette(){const i=info[selId];const c=i?i.c:'';document.querySele
   pal.addEventListener('pointerdown',ev=>{if(editing)commit()});
 })();
 
-function download(name,url){const a=document.createElement('a');a.href=url;a.download=name;a.click()}
+function download(name,url){
+  // アプリでは「ダウンロード/N-Mind」へアプリが保存する
+  if(AND){fetch(url).then(r=>r.blob()).then(b=>{const f=new FileReader();f.onload=()=>NMindAndroid.saveDownload(name,f.result);f.readAsDataURL(b)});return}
+  const a=document.createElement('a');a.href=url;a.download=name;a.click()}
 function fileName(ext){return(map.text||'mindmap').replace(/[\\/:*?"<>|\n]/g,'_').slice(0,40)+ext}
 function saveFile(){download(fileName('.json'),URL.createObjectURL(new Blob([JSON.stringify(map,null,1)],{type:'application/json'})))}
 function exportPng(){
@@ -575,6 +598,10 @@ function setStatus(t,err){const s=$('#status');s.textContent=t;s.classList.toggl
 // Apps Script（オンライン版）では Google 経由で Dropbox へ、
 // GitHub の入口（オフライン版）では PC の Dropbox フォルダを直接読み書きする
 const GAS=!!(window.google&&google.script&&google.script.run);
+// Android アプリ（WebView）では、アプリが Dropbox へ直接読み書きする（window.NMindAndroid）
+const AND=!!window.NMindAndroid;
+const andWait={};let andSeq=0;
+window.nmDone=(id,ok,v)=>{const w=andWait[id];if(!w)return;delete andWait[id];ok?w.ok(v):w.ng(new Error(String(v)))};
 const ONLINE_URL='https://script.google.com/macros/s/AKfycbwkxgDLJEFc3Paqvb7VwD4ZHxfi8pm10SCLJ0qWar5XUe_VPe8QAB7Vt6UqlZHdILlu/exec';
 let dir=null;
 const known={}; // id → 最後に読んだ／書いたときのファイル時刻（別の端末の更新を見分ける）
@@ -622,6 +649,8 @@ const Local={
   async renameMap(id,title){const d=JSON.parse(await Local.loadMap(id));d.text=title;return Local.saveMap(id,JSON.stringify(d))},
 };
 function call(fn,...args){
+  if(AND)return new Promise((ok,ng)=>{const id='c'+(++andSeq);andWait[id]={ok,ng};NMindAndroid.call(id,fn,JSON.stringify(args))})
+    .catch(e=>{if(/\bdropbox\b/.test(e.message))showConnect();throw e});
   if(!GAS)return Local[fn](...args).catch(e=>{if(e&&e.message==='folder')showConnect();throw e});
   return new Promise((ok,ng)=>google.script.run.withSuccessHandler(ok).withFailureHandler(e=>{
     const m=String(e&&e.message||e);if(/\bdropbox\b|nokey/.test(m))showConnect();ng(new Error(m))})[fn](...args));
@@ -643,7 +672,7 @@ async function flush(){
 addEventListener('beforeunload',ev=>{if(dirty){flush();ev.preventDefault();ev.returnValue=''}});
 async function openMap(m,isNew){
   if(dirty)await flush();
-  map=m;selId=map.id;undoStack=[];redoStack=[];lastSaved=isNew?'':JSON.stringify(map);
+  map=m;if(!map.l1v){(map.children||[]).forEach(x=>x.color=L1C);map.l1v=1}selId=map.id;undoStack=[];redoStack=[];lastSaved=isNew?'':JSON.stringify(map);
   $('#home').classList.remove('open');
   try{sessionStorage.setItem(OPEN,map.id)}catch(e){}
   let v=null;try{v=JSON.parse(localStorage.getItem(VIEW+map.id))}catch(e){}
@@ -665,7 +694,7 @@ async function showHome(){
   if(dirty)await flush();
   try{sessionStorage.removeItem(OPEN)}catch(e){}
   $('#home').classList.add('open');$('#cover').classList.add('hide');
-  $('#hAcc').textContent=GAS?'Dropbox：'+(state.dropbox||''):'保存先：PC の Dropbox';
+  $('#hAcc').textContent=GAS||AND?'Dropbox：'+(state.dropbox||''):'保存先：PC の Dropbox';
   const tb=$('#hList');if(!maps.length)tb.innerHTML='<tr><td colspan="3" class="empty">読み込み中…</td></tr>';
   try{maps=await call('listMaps')}catch(e){tb.innerHTML='<tr><td colspan="3" class="empty">一覧を読めませんでした</td></tr>';return}
   drawHome();
@@ -728,7 +757,7 @@ async function showFolder(){
   box.append(b,msg);
 }
 async function showConnect(){
-  if(!GAS)return showFolder();
+  if(!GAS&&!AND)return showFolder();
   const c=$('#cover');c.classList.remove('hide');c.innerHTML='';const box=el('div',{className:'box'});c.appendChild(box);
   if(!state.hasKey){
     const k=el('input',{placeholder:'Dropbox の App key'});
@@ -739,7 +768,7 @@ async function showConnect(){
   const open=el('button',{className:'btn',textContent:'Dropbox をつなぐ'});
   const code=el('input',{placeholder:'Dropbox に出たコード'});
   const go=el('button',{className:'btn sub',textContent:'接続'});
-  open.onclick=async()=>{open.disabled=true;try{window.open(await call('dbxAuthUrl'),'_blank')}finally{open.disabled=false}code.focus()};
+  open.onclick=async()=>{open.disabled=true;try{const u=await call('dbxAuthUrl');AND?NMindAndroid.openUrl(u):window.open(u,'_blank')}finally{open.disabled=false}code.focus()};
   go.onclick=async()=>{go.disabled=true;try{state=await call('dbxConnect',code.value);boot()}catch(e){go.disabled=false;code.value='';code.placeholder='つなげませんでした。もう一度'}};
   box.append(open,code,go);
 }
@@ -751,7 +780,59 @@ async function boot(){
   if(last&&await loadMap(last,true)){$('#cover').classList.add('hide');return}
   showHome();
 }
-if(!GAS){
+// ---------- Android アプリ（指の操作・戻るボタン・保存待ち） ----------
+function andSetup(){
+  document.documentElement.classList.add('and');
+  // マップが画面からはみ出しても、ページ全体が縮んで右下のバーが画面の外へ出ないように
+  document.querySelector('meta[name=viewport]').content='width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no';
+  // 2本指：ピンチで拡大縮小しながら動かす（1本指のドラッグは今まで通り移動・付け替え）
+  const pts=new Map();let pinch=null;
+  const mid=()=>{const[a,b]=[...pts.values()];return{x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.hypot(a.x-b.x,a.y-b.y)||1}};
+  stage.addEventListener('pointerdown',ev=>{
+    if(ev.pointerType!=='touch')return;pts.set(ev.pointerId,{x:ev.clientX,y:ev.clientY});
+    if(pts.size===2){
+      ev.stopImmediatePropagation();
+      if(drag){const g=drag;drag=null;stage.classList.remove('panning');clearDrop();if(g.moved)render()}
+      const m=mid();pinch={...m,s:view.s,vx:view.x,vy:view.y};
+    }else if(pts.size>2)ev.stopImmediatePropagation();
+  },true);
+  addEventListener('pointermove',ev=>{
+    if(!pts.has(ev.pointerId))return;pts.set(ev.pointerId,{x:ev.clientX,y:ev.clientY});
+    if(!pinch)return;ev.stopImmediatePropagation();if(pts.size<2)return;
+    const m=mid(),s=Math.min(3,Math.max(.15,pinch.s*m.d/pinch.d)),k=s/pinch.s;
+    view.s=s;view.x=m.x-(pinch.x-pinch.vx)*k;view.y=m.y-(pinch.y-pinch.vy)*k;applyView();
+  },true);
+  const up=ev=>{
+    if(!pts.has(ev.pointerId))return;pts.delete(ev.pointerId);
+    if(pinch){ev.stopImmediatePropagation();if(!pts.size)pinch=null;return}
+    if(ev.type==='pointercancel'&&drag){const g=drag;drag=null;stage.classList.remove('panning');clearDrop();if(g.moved)render();ev.stopImmediatePropagation()}
+  };
+  addEventListener('pointerup',up,true);addEventListener('pointercancel',up,true);
+  // ダブルタップで文字を直す
+  let lastTap={id:null,t:0,x:0,y:0};
+  stage.addEventListener('pointerup',ev=>{
+    if(ev.pointerType!=='touch'||editing)return;const ne=ev.target.closest('.node');if(!ne){lastTap.id=null;return}
+    const now=Date.now(),id=ne.dataset.id;
+    if(lastTap.id===id&&now-lastTap.t<400&&Math.hypot(ev.clientX-lastTap.x,ev.clientY-lastTap.y)<30){lastTap.id=null;startEdit(id,{caretEnd:true});return}
+    lastTap={id,t:now,x:ev.clientX,y:ev.clientY};
+  });
+  // キーボードが出て画面が縮んだら、書いているトピックを見える所へ
+  addEventListener('resize',()=>{if(editing)setTimeout(()=>ensureVisible(editing&&editing.id),50)});
+  // 写真を付ける（貼り付け・ドロップの代わり）
+  $('#bPhoto').onclick=()=>{if(editing)commit();$('#photo').click()};
+  $('#photo').onchange=ev=>{const f=ev.target.files[0];ev.target.value='';if(f&&info[selId])addImage(selId,f)};
+  // 保存が済んでいない間はアプリの自動更新を待たせる
+  let sent=null;setInterval(()=>{if(dirty!==sent){sent=dirty;NMindAndroid.setDirty(dirty)}},300);
+  window.nmFlush=()=>{if(editing)commit();if(dirty){sent=true;NMindAndroid.setDirty(true);flush()}};
+  window.nmBack=()=>{
+    if(editing){commit();return true}
+    if(!$('#cover').classList.contains('hide'))return false;
+    if(!$('#home').classList.contains('open')){showHome();return true}
+    return false;
+  };
+}
+if(AND)andSetup();
+else if(!GAS){
   document.head.append(el('link',{rel:'manifest',href:'manifest.webmanifest'}),el('link',{rel:'icon',href:'favicon.png'}));
   if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 }
